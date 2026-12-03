@@ -4,6 +4,7 @@
 !/.gitattributes
 !/LICENSE
 !/README.md
+!/session_block_diagram.png
 !/requirements.txt
 !/run.bat
 !/run_offline.bat
