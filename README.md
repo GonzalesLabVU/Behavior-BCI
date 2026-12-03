@@ -22,7 +22,7 @@ the TTL Record Panel plugin sources present.
 ## 1. File Map
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph PC["Primary training PC"]
         bat["run.bat"]
         ps1["launcher.ps1"]
