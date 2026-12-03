@@ -21,6 +21,49 @@ the TTL Record Panel plugin sources present.
 
 ## 1. File Map
 
+```mermaid
+flowchart LR
+    subgraph PC["Primary training PC"]
+        bat["run.bat"]
+        ps1["launcher.ps1"]
+        master["behavioral_master.py"]
+        cursor["cursor_utils.py"]
+        camera["camera_utils.py"]
+        dashboard["dashboard_utils.py"]
+        sheets["sheets_utils.py"]
+        tcpc["TCPClient.py"]
+    end
+
+    ino["behavioral_controller.ino<br/>(Arduino Mega 2560)"]
+
+    subgraph EPHYS["Ephys PC"]
+        plugin["ttl-record-panel.dll<br/>(TTL Record Panel plugin)"]
+        oe["Open Ephys GUI"]
+    end
+
+    subgraph SCOPE["Microscope PC"]
+        tcps["TCPServer.py"]
+        pv["Prairie View"]
+    end
+
+    bat -->|"runs"| ps1
+    ps1 -->|"compiles + uploads"| ino
+    ps1 -->|"launches"| master
+
+    master -->|"imports"| cursor
+    master -->|"imports"| camera
+    master -->|"imports"| dashboard
+    master -->|"imports"| sheets
+    master -->|"imports"| tcpc
+    dashboard -->|"imports"| sheets
+
+    master <-->|"USB serial"| ino
+    ino -->|"TTL lines"| plugin
+    plugin -->|"loaded in"| oe
+    tcpc -->|"TCP"| tcps
+    tcps -->|"UI automation"| pv
+```
+
 | File | Role |
 |---|---|
 | `behavioral_master.py` | Main entry point. Orchestrates the whole session: prompts the trainer, talks to the Arduino, runs the event loop, and saves data. |
