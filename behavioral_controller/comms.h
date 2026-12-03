@@ -88,12 +88,11 @@ static bool isSideChar(char c) {
 
 static void applyPhaseDefaults(int phase_id) {
     if (phase_id == 0) {
-        session_T = MINUTES(20);
+        session_T = MINUTES(10);
         trial_T = SECONDS(30);
         delay_T = SECONDS(3);
     } else if (phase_id == 1) {
-        // session_T = MINUTES(10);
-        session_T = MINUTES(1);
+        session_T = MINUTES(10);
         trial_T = SECONDS(5);
         delay_T = SECONDS(3);
     } else if (phase_id == 2) {

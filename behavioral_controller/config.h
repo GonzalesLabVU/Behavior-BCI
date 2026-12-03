@@ -27,7 +27,6 @@ constexpr float DEGREES(T d) { return static_cast<float>(d); }
 
 // CONSTANTS
 #define BAUDRATE 1000000
-#define RAW_FLAG false
 #define SEED_PIN A0
 #define POWER_EN 7
 
@@ -44,10 +43,6 @@ constexpr float DEGREES(T d) { return static_cast<float>(d); }
 const unsigned long EVENT_PULSE_US = 11111;
 const unsigned long EVENT_IPI_US = 11111;
 const unsigned long EVENT_TRAIN_GAP_US = 40000;
-
-static constexpr uint32_t RAW_HZ = 100;
-static constexpr uint32_t RAW_US = 1000000UL / RAW_HZ;
-static constexpr unsigned long sample_T = MINUTES(5);
 
 // GLOBALS
 static unsigned long session_T = MINUTES(45);

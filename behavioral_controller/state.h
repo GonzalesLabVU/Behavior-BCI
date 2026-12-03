@@ -27,7 +27,6 @@ Speaker speaker;
 
 Timer session_timer;
 Timer phase_timer;
-Timer raw_timer;
 
 Logger logger;
 

@@ -201,8 +201,7 @@ A plain data container accumulated throughout the session and eventually seriali
   end of the session).
 - `raw` — two sub-logs: `evt` (a raw log of `hit`/`lick` events; this is the only place licks
   are recorded, and it goes to the local backup but is not written to Google Sheets) and
-  `cap` (raw capacitive touch-sensor stream, only populated if the Arduino were built with
-  `RAW_FLAG` enabled; exported locally by `save_raw`).
+  `cap` (raw capacitive touch-sensor stream, [DEPRECATED]).
 - Helper methods: `log_trial_config`, `add_evt`/`add_enc`/`add_raw_cap`/`add_raw_evt`,
   `img_mark_*`/`img_can_start`/`img_can_stop` (a small configured→started→stopped state
   machine that keeps duplicate imaging start/stop commands from being sent), `any_data()`

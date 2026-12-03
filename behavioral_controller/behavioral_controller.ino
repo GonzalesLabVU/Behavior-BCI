@@ -63,15 +63,11 @@ void setup() {
         delay(150);
     }
 
-    lick.init(RAW_FLAG);
-    // lick.calibrate();
+    lick.init();
 
     wheel.init(easy_threshold, session_cfg.threshold, trial_cfg.side, session_cfg.reverse);
 
     parseStartCommand();
-
-    raw_timer.init(sample_T);
-    raw_timer.start();
 
     session_state = SessionState::MAIN;
     phase_state = PhaseState::IDLE;
@@ -89,20 +85,6 @@ void loop() {
                 case 2: run_phase_2(); break;
                 case 3: run_phase_3(); break;
                 default: run_phase_4_plus(); break;
-            }
-
-            static uint32_t last_raw_us = 0;
-            if (RAW_FLAG && raw_timer.isRunning()) {
-                uint32_t now_us = micros();
-
-                if ((uint32_t)(now_us - last_raw_us) >= RAW_US) {
-                    last_raw_us += RAW_US;
-
-                    uint16_t raw_val = lick.sampleRaw();
-                    logger.writeRaw(raw_val);
-                }
-            } else {
-                last_raw_us = micros();
             }
 
             break;
