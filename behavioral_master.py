@@ -316,6 +316,15 @@ class SystemInterface(InterfaceObject):
 
         return float(v)
 
+    def _env_int(self, name):
+        """Read a required environment variable as an integer"""
+        v = self.require(name).strip()
+
+        try:
+            return int(v)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be an integer") from exc
+
     def validate_assets(self):
         """Verify that required local asset files are present.
 
@@ -430,12 +439,21 @@ class SystemInterface(InterfaceObject):
         cfg = PHASE_CONFIG.get(str(phase_id))
         if cfg is None and str(phase_id) not in {"0", "1"}:
             raise ValueError(f"No PHASE_CONFIG entry for phase {phase_id}")
-        
+
+        lick_touch = self._env_int("LICK_TOUCH_THRESHOLD")
+        lick_release = self._env_int("LICK_RELEASE_THRESHOLD")
+
+        if not (0 <= lick_release < lick_touch <= 1023):
+            raise ValueError("Lick thresholds must satisfy "
+                             "0 <= LICK_RELEASE_THRESHOLD < LICK_TOUCH_THRESHOLD <= 1023")
+
         return {
             "cfg": cfg,
             "engage_ms": self._env_float("BRAKE_ENGAGE_MS"),
             "release_ms": self._env_float("BRAKE_RELEASE_MS"),
             "pulse_ms": self._env_float("SPOUT_PULSE_MS"),
+            "lick_touch": lick_touch,
+            "lick_release": lick_release,
             "threshold": float(cfg.get('threshold', 0.0)) if cfg else 0.0,
             "side": str(cfg.get('side', 'B')).upper() if cfg else "B",
             "reverse": bool(cfg.get('reverse', False)) if cfg else False,
@@ -2249,6 +2267,8 @@ class ArduinoLink:
             self.send_and_wait(f"engage {params['engage_ms']:.4f}")
             self.send_and_wait(f"release {params['release_ms']:.4f}")
             self.send_and_wait(f"pulse {params['pulse_ms']:.4f}")
+            self.send_and_wait(f"lick_touch {params['lick_touch']}")
+            self.send_and_wait(f"lick_release {params['lick_release']}")
             self.send_and_wait(f"threshold {params['threshold']:.4f}")
             self.send_and_wait(f"side {params['side']}")
             self.send_and_wait(f"reverse {'1' if params['reverse'] else '0'}")

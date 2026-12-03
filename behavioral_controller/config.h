@@ -57,6 +57,8 @@ struct SessionConfig {
     float engage_ms = 0.0f;
     float release_ms = 0.0f;
     float pulse_ms = 0.0f;
+    uint16_t lick_touch_threshold = 0;
+    uint16_t lick_release_threshold = 0;
     float threshold = 30.0f;
     char side = 'B';
     bool reverse = false;

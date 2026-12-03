@@ -117,7 +117,7 @@ void run_phase_0() {
             }
             else {
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
 
                     if (lick.justTouched()) {
                         writeSerial("lick");
@@ -209,7 +209,7 @@ void run_phase_1() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -239,7 +239,7 @@ void run_phase_1() {
                     phase_timer.start();
                 }
 
-                lick.sampleFiltered();
+                lick.sample();
                 if (lick.justTouched()) {
                     writeSerial("lick");
 
@@ -307,7 +307,7 @@ void run_phase_2() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -367,7 +367,7 @@ void run_phase_2() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -397,7 +397,7 @@ void run_phase_2() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -459,7 +459,7 @@ void run_phase_3() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -490,7 +490,7 @@ void run_phase_3() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -551,7 +551,7 @@ void run_phase_3() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -583,7 +583,7 @@ void run_phase_3() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -612,7 +612,7 @@ void run_phase_3() {
                 else {
                     // running
                     if (phase_timer.isRunning()) {
-                        lick.sampleFiltered();
+                        lick.sample();
                         if (lick.justTouched()) {
                             writeSerial("lick");
                         }
@@ -664,7 +664,7 @@ void run_phase_4_plus() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -696,7 +696,7 @@ void run_phase_4_plus() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -759,7 +759,7 @@ void run_phase_4_plus() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -798,7 +798,7 @@ void run_phase_4_plus() {
             else {
                 // running
                 if (phase_timer.isRunning()) {
-                    lick.sampleFiltered();
+                    lick.sample();
                     if (lick.justTouched()) {
                         writeSerial("lick");
                     }
@@ -827,7 +827,7 @@ void run_phase_4_plus() {
                 else {
                     // running
                     if (phase_timer.isRunning()) {
-                        lick.sampleFiltered();
+                        lick.sample();
                         if (lick.justTouched()) {
                             writeSerial("lick");
                         }

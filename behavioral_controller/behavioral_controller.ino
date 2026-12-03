@@ -63,7 +63,7 @@ void setup() {
         delay(150);
     }
 
-    lick.init();
+    lick.init(session_cfg.lick_touch_threshold, session_cfg.lick_release_threshold);
 
     wheel.init(easy_threshold, session_cfg.threshold, trial_cfg.side, session_cfg.reverse);
 

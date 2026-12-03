@@ -7,14 +7,15 @@ class Lick {
     public:
         Lick();
 
-        void init();
-        void sampleFiltered();
+        void init(uint16_t touch_threshold, uint16_t release_threshold);
+        void sample();
         bool justTouched();
 
     private:
         static constexpr uint8_t SENSOR_PIN = A1;
-        static constexpr uint16_t TOUCH_THRESHOLD = 250;
-        static constexpr uint16_t RELEASE_THRESHOLD = 200;
+
+        uint16_t touch_threshold_;
+        uint16_t release_threshold_;
 
         bool prev_touched_;
         bool just_touched_;

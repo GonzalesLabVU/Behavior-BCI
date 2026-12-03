@@ -157,6 +157,24 @@ static bool parseKeyValue(char* line) {
         session_cfg.pulse_ms = atof(val);
         return (session_cfg.pulse_ms > 0.0f);
     }
+    if (strcmp(key, "lick_touch") == 0) {
+        char* end = nullptr;
+        long v = strtol(val, &end, 10);
+
+        if (end == val || *end != '\0' || v < 1 || v > 1023) return false;
+
+        session_cfg.lick_touch_threshold = (uint16_t)v;
+        return true;
+    }
+    if (strcmp(key, "lick_release") == 0) {
+        char* end = nullptr;
+        long v = strtol(val, &end, 10);
+
+        if (end == val || *end != '\0' || v < 0 || v > 1023) return false;
+
+        session_cfg.lick_release_threshold = (uint16_t)v;
+        return true;
+    }
     if (strcmp(key, "threshold") == 0) {
         session_cfg.threshold = DEGREES(atof(val));
         return (session_cfg.threshold >= 0.0f);
@@ -284,6 +302,8 @@ static void waitForHandshake() {
     bool have_engage = false;
     bool have_release = false;
     bool have_pulse = false;
+    bool have_lick_touch = false;
+    bool have_lick_release = false;
     bool have_threshold = false;
     bool have_side = false;
     bool have_reverse = false;
@@ -328,6 +348,8 @@ static void waitForHandshake() {
                 if (strncmp(line, "engage", 6) == 0) have_engage = (session_cfg.engage_ms > 0.0f);
                 if (strncmp(line, "release", 7) == 0) have_release = (session_cfg.release_ms > 0.0f);
                 if (strncmp(line, "pulse", 5) == 0) have_pulse = (session_cfg.pulse_ms > 0.0f);
+                if (strncmp(line, "lick_touch", 10) == 0) have_lick_touch = true;
+                if (strncmp(line, "lick_release", 12) == 0) have_lick_release = true;
                 if (strncmp(line, "threshold", 9) == 0) have_threshold = true;
                 if (strncmp(line, "side", 4) == 0) have_side = true;
                 if (strncmp(line, "reverse", 7) == 0) have_reverse = true;
@@ -342,6 +364,8 @@ static void waitForHandshake() {
         bool trial_required = (session_cfg.phase != 0 && session_cfg.phase != 1);
 
         if (have_engage && have_release && have_pulse &&
+            have_lick_touch && have_lick_release &&
+            session_cfg.lick_release_threshold < session_cfg.lick_touch_threshold &&
             have_threshold && have_side && have_reverse && have_phase &&
             have_ephys && (!trial_required || have_trial)) {
 
