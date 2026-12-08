@@ -44,6 +44,12 @@ function Update-FromGit {
     $env:GIT_TERMINAL_PROMPT = "0"
 
     try {
+        '/*', '!/CAD/' | git -C $script:SCRIPT_DIR sparse-checkout set --no-cone --stdin
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[WARNING] Could not exclude CAD/ from checkout (skipping update)"
+            return
+        }
+
         $output = & git -C $script:SCRIPT_DIR pull --ff-only 2>&1 | ForEach-Object { "$_" }
 
         if ($LASTEXITCODE -eq 0) {
@@ -588,6 +594,7 @@ function Write-Sketch {
 # MAIN
 # ======================================================================
 $script:ExitCode = 0
+$script:LauncherRestarted = $false
 
 try {
     Clear-Host
@@ -619,7 +626,19 @@ try {
 
     if (-not $script:OFFLINE_MODE) {
         Write-Host "Checking for updates..."
+
+        $launcherHashBefore = (Get-FileHash -LiteralPath $PSCommandPath -ErrorAction Stop).Hash
         Update-FromGit
+        $launcherHashAfter = (Get-FileHash -LiteralPath $PSCommandPath -ErrorAction Stop).Hash
+
+        if ($launcherHashAfter -ne $launcherHashBefore) {
+            Write-Host "Launcher updated, restarting with new version . . .`n`n"
+            Start-Sleep -Milliseconds 2000
+
+            & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
+            $script:LauncherRestarted = $true
+            exit $LASTEXITCODE
+        }
     } else {
         Write-Host "Offline mode: skipping Git updates"
     }
@@ -756,8 +775,10 @@ catch {
     $script:ExitCode = 1
 }
 finally {
-    Write-Host "`nPress Enter to continue . . ."
-    Read-Host | Out-Null
+    if (-not $script:LauncherRestarted) {
+        Write-Host "`nPress Enter to continue . . ."
+        Read-Host | Out-Null
+    }
 }
 
 exit $script:ExitCode
