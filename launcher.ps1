@@ -705,10 +705,11 @@ try {
         }
     }
 
-    Write-Host "Checking for PySpin installation..."
-    if (-not (Install-PySpinWheel)) {
-        Write-Host "[WARNING] PySpin isn't importable in this venv"
-    }
+    # Write-Host "Checking for PySpin installation..."
+    # if (-not (Install-PySpinWheel)) {
+    #     Write-Host "[WARNING] PySpin isn't importable in this venv"
+    # }
+    Write-Host "[INFO] PySpin validation temporarily disabled"
 
     if ($script:OFFLINE_MODE) {
         Write-Host "Offline mode: using existing Arduino firmware"
