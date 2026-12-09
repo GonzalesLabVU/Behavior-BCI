@@ -750,11 +750,13 @@ try {
         if (-not (Write-Sketch -SketchFolderName "behavioral_controller" -ProfileName $script:BOARD.Profile)) {
             Exit-Fatal "Arduino compile/upload failed"
         }
+
+        Write-Host "Firmware upload succeeded on $($script:PORT) using profile '$($script:BOARD.Profile)'"
     }
 
     Write-Host "Running Python script..."
     Start-Sleep -Milliseconds 500
-    Clear-Host
+    Write-Host "`n===============================================================`n"
 
     if ($script:OFFLINE_MODE) {
         Write-Host "[WARNING] Offline mode: no internet connection; cloud features disabled`n"
