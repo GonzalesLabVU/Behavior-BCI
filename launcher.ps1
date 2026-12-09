@@ -1,10 +1,14 @@
 #Requires -Version 5.1
 
 <#
-    run.ps1
+    launcher.ps1
 
     Behavioral training setup/launch script
 #>
+
+param(
+    [switch]$SkipExitPrompt
+)
 
 # ======================================================================
 # CONFIGURATION
@@ -594,7 +598,6 @@ function Write-Sketch {
 # MAIN
 # ======================================================================
 $script:ExitCode = 0
-$script:LauncherRestarted = $false
 
 try {
     Clear-Host
@@ -635,8 +638,7 @@ try {
             Write-Host "Launcher updated, restarting with new version . . .`n`n"
             Start-Sleep -Milliseconds 2000
 
-            & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
-            $script:LauncherRestarted = $true
+            & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -SkipExitPrompt
             exit $LASTEXITCODE
         }
     } else {
@@ -729,30 +731,23 @@ try {
         Write-Host "[WARNING] PySpin isn't importable in this venv"
     }
 
-    if ($script:OFFLINE_MODE) {
-        Write-Host "Offline mode: using existing Arduino firmware"
+    if (-not (Initialize-ArduinoCli)) {
+        Exit-Fatal "Arduino CLI or required firmware dependencies unavailable"
     }
-    else {
-        if (-not (Initialize-ArduinoCli)) {
-            Exit-Fatal "arduino-cli installation failed or not found on PATH"
-        }
 
-        Write-Host "Searching for Arduino Mega/Uno..."
-        $script:BOARD = Find-ArduinoBoard
-        if (-not $script:BOARD) {
-            Write-Host "[ERROR] No supported Arduino board detected"
-            Exit-Fatal "Arduino not detected"
-        }
-
-        $script:PORT = $script:BOARD.Port
-        Write-Host "`tFound $($script:BOARD.Fqbn) on $($script:PORT) - using profile '$($script:BOARD.Profile)'"
-
-        if (-not (Write-Sketch -SketchFolderName "behavioral_controller" -ProfileName $script:BOARD.Profile)) {
-            Exit-Fatal "Arduino compile/upload failed"
-        }
-
-        Write-Host "Firmware upload succeeded on $($script:PORT) using profile '$($script:BOARD.Profile)'"
+    Write-Host "Searching for Arduino Mega/Uno..."
+    $script:BOARD = Find-ArduinoBoard
+    if (-not $script:BOARD) {
+        Exit-Fatal "No supported Arduino board detected"
     }
+
+    $script:PORT = $script:BOARD.Port
+    Write-Host "`tFound $($script:BOARD.Fqbn) on $($script:PORT) - using profile '$($script:BOARD.Profile)'"
+
+    if (-not (Write-Sketch -SketchFolderName "behavioral_controller" -ProfileName $script:BOARD.Profile)) {
+        Exit-Fatal "Arduino compile/upload failed"
+    }
+    Write-Host "`tFirmware upload succeeded on $($script:PORT) using profile '$($script:BOARD.Profile)'"
 
     Write-Host "Running Python script..."
     Start-Sleep -Milliseconds 500
@@ -776,7 +771,7 @@ catch {
     $script:ExitCode = 1
 }
 finally {
-    if (-not $script:LauncherRestarted) {
+    if (-not $SkipExitPrompt) {
         Write-Host "`nPress Enter to continue . . ."
         Read-Host | Out-Null
     }
