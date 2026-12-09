@@ -981,14 +981,18 @@ class ExceptionInterface(InterfaceObject):
             "exc": exc
             })
 
+        if not isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            self.log(exc)
+
     def log(self, exc):
         """
         Append an exception to the local error log.
-
-        Args:
-            exc: Exception or error value to log.
         """
         global ERROR_LOGGED
+
+        if getattr(exc, "_bci_logged", False):
+            return
+
         ERROR_LOGGED = True
 
         try:
@@ -1027,13 +1031,18 @@ class ExceptionInterface(InterfaceObject):
             else:
                 body.append(f"  {type(exc).__name__}: {exc!r}")
 
-            with open(ERROR_LOG_PATH, 'a', encoding='utf-8') as f:
-                for line in hline + header + hline + body:
-                    f.write(line + '\n')
+            block = "".join(line + "\n" for line in hline + header + hline + body) + "\n"
+            SESSION_ERROR_BLOCKS.append(block)
 
-                f.write('\n')
-        except Exception:
-            pass
+            try:
+                exc._bci_logged = True
+            except Exception:
+                pass
+
+            with open(ERROR_LOG_PATH, 'a', encoding='utf-8') as f:
+                f.write(block)
+        except Exception as e:
+            print(f"[WARNING] Could not write to {ERROR_LOG_PATH}: {type(e).__name__}: {e}", flush=True)
 
     def commit(self):
         """
@@ -1047,8 +1056,12 @@ class ExceptionInterface(InterfaceObject):
 
         global ERROR_LOGGED
         global LOG_COMMIT_FAIL
+        global SESSION_PUSHED
 
-        if not ERROR_LOGGED:
+        pending = SESSION_ERROR_BLOCKS[SESSION_PUSHED:]
+        pushed_through = SESSION_PUSHED + len(pending)
+
+        if not ERROR_LOGGED or not pending:
             return False
 
         token = os.getenv("GITHUB_TOKEN")
@@ -1056,55 +1069,55 @@ class ExceptionInterface(InterfaceObject):
             print("[WARNING] GITHUB_TOKEN not set (skipping errors.log push)", flush=True)
             return False
 
-        if not ERROR_LOG_PATH.exists():
-            return False
-
         remote_url = f"https://x-access-token:{token}@github.com/{REPO_SLUG}.git"
 
-        try:
-            with tempfile.TemporaryDirectory(prefix='behavior_bci_repo_') as td:
-                repo_dir = Path(td) / "repo"
+        for attempt in range(3):
+            try:
+                with tempfile.TemporaryDirectory(prefix='behavior_bci_repo_') as td:
+                    repo_dir = Path(td) / "repo"
 
-                _git_run(['git', 'clone', '--depth', '1', '--branch', REPO_BRANCH, remote_url, str(repo_dir)])
+                    _git_run(['git', 'clone', '--depth', '1', '--branch', REPO_BRANCH, remote_url, str(repo_dir)])
 
-                dest_path = repo_dir / REPO_REL_PATH
-                dest_path.parent.mkdir(parents=True, exist_ok=True)
+                    dest_path = repo_dir / REPO_REL_PATH
+                    dest_path.parent.mkdir(parents=True, exist_ok=True)
 
-                shutil.copy2(ERROR_LOG_PATH, dest_path)
+                    with open(dest_path, 'a', encoding='utf-8', newline='\n') as f:
+                        f.write("".join(pending))
 
-                st = _git_run(['git', 'status', '--porcelain', str(REPO_REL_PATH)], cwd=repo_dir).stdout.strip()
-                if not st:
-                    return False
+                    st = _git_run(['git', 'status', '--porcelain', str(REPO_REL_PATH)], cwd=repo_dir).stdout.strip()
+                    if not st:
+                        return False
 
-                _git_run(['git', 'config', 'user.name', 'behavior-bci-bot'], cwd=repo_dir)
-                _git_run(['git', 'config', 'user.email', 'behavior-bci-bot@users.noreply.github.com'], cwd=repo_dir)
+                    _git_run(['git', 'config', 'user.name', 'behavior-bci-bot'], cwd=repo_dir)
+                    _git_run(['git', 'config', 'user.email', 'behavior-bci-bot@users.noreply.github.com'], cwd=repo_dir)
 
-                _git_run(['git', 'add', str(REPO_REL_PATH)], cwd=repo_dir)
+                    _git_run(['git', 'add', str(REPO_REL_PATH)], cwd=repo_dir)
 
-                msg = f"Update errors.log (animal={self.animal_id}, phase={self.phase_id})"
-                c = subprocess.run(
-                    ['git', 'commit', '-m', msg],
-                    cwd=repo_dir,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True
-                    )
+                    msg = f"Update errors.log (animal={self.animal_id}, phase={self.phase_id}): {len(pending)} logged"
+                    _git_run(['git', 'commit', '-m', msg], cwd=repo_dir)
 
-                if c.returncode != 0:
-                    return False
+                    try:
+                        _git_run(['git', 'push', 'origin', REPO_BRANCH], cwd=repo_dir)
+                    except subprocess.CalledProcessError:
+                        if attempt < 2:
+                            continue
 
-                _git_run(['git', 'push', 'origin', REPO_BRANCH], cwd=repo_dir, check=True)
+                        raise
 
-                return True
-        except Exception as e:
-            if not LOG_COMMIT_FAIL:
-                LOG_COMMIT_FAIL = True
-                print(f"[WARNING] Failed to commit errors.log: {type(e).__name__}", flush=True)
+                    SESSION_PUSHED = pushed_through
 
-            return False
+                    return True
+            except Exception as e:
+                if not LOG_COMMIT_FAIL:
+                    LOG_COMMIT_FAIL = True
+                    print(f"[WARNING] Failed to commit errors.log: {_describe_git_error(e, token)}", flush=True)
+
+                return False
+
+        return False
 
     def log_and_commit(self, exc):
-        """Log an exception and attempt to commit the error log.
+        """Log an exception (the session's errors are pushed together at the end of the run)
 
         Args:
             exc: Exception or error value to log.
@@ -1115,13 +1128,7 @@ class ExceptionInterface(InterfaceObject):
         if isinstance(exc, KeyboardInterrupt):
             return
         
-        try:
-            self.log(exc)
-        finally:
-            try:
-                self.commit()
-            except Exception:
-                pass
+        self.log(exc)
 
 
 class EmailInterface(InterfaceObject):
@@ -2181,6 +2188,9 @@ REPO_REL_PATH = Path("logs") / f"errors_{os.getenv('CLIENT_ID', 'unknown').strip
 
 ERROR_LOGGED = False
 LOG_COMMIT_FAIL = False
+
+SESSION_ERROR_BLOCKS = []
+SESSION_PUSHED = 0
 
 
 # ---------------------------
@@ -3470,14 +3480,29 @@ def _cmd_run(*args):
 
 
 def _git_run(cmd, cwd=None, check=True):
-    return subprocess.run(
-        cmd,
-        cwd=cwd,
-        check=check,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True
-        )
+    return subprocess.run(cmd,
+                          cwd=cwd,
+                          check=check,
+                          stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE,
+                          text=True,
+                          timeout=60,
+                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+
+def _describe_git_error(exc, token=None):
+    """Summarize a git failure without leaking the access token"""
+    detail = getattr(exc, "stderr", None) or str(exc) or ""
+
+    if isinstance(detail, bytes):
+        detail = detail.decode(errors="replace")
+
+    if token:
+        detail = detail.replace(token, "***")
+
+    tail = " | ".join(detail.strip().splitlines()[-3:])
+
+    return f"{type(exc).__name__}: {tail}" if tail else type(exc).__name__
 
 
 def _is_affirmative(text):
@@ -3606,6 +3631,7 @@ def setup(interfaces=None):
         link.send_ephys(ephys_active)
 
         session_data = SessionData(animal_id, str(phase_id), _get_date())
+        interfaces.exceptions.set_session(animal_id, str(phase_id))
 
         session_data.meta['workbook_id'] = workbook_id
         session_data.meta['imaging_requested'] = bool(imaging_active)
@@ -4353,4 +4379,10 @@ if __name__ == "__main__":
                         ExceptionInterface(*run_info).log_and_commit(e)
 
         interfaces.dashboard.flush()
+
+        try:
+            interfaces.exceptions.commit()
+        except Exception:
+            pass
+
         interfaces.console.show_exceptions()
