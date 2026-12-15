@@ -1297,8 +1297,6 @@ class EmailInterface(InterfaceObject):
 class SaveInterface(InterfaceObject):
     interface_name = "save"
 
-    VALID_SESSION_S = 5 * 60
-
     def __init__(self):
         self._backup_writer = None
         self.last_local_path = None
@@ -1411,10 +1409,10 @@ class SaveInterface(InterfaceObject):
         animal = str(session_data.meta.get('animal', 'UNKNOWN'))
         phase = str(session_data.meta.get('phase', '0'))
         date = str(session_data.meta.get('date', '0000-00-00')).replace('/', '.')
-        rand = uuid.uuid4().hex[:6]
+        session_id = session_data.meta['session_id']
 
         RECOVERY_DIR.mkdir(parents=True, exist_ok=True)
-        out_path = RECOVERY_DIR / f"date={date}_animal={animal}_phase={phase}_id={rand}.json"
+        out_path = RECOVERY_DIR / f"date={date}_animal={animal}_phase={phase}_id={session_id}.json"
 
         self._backup_writer = BackupWriter(out_path)
         session_data.meta['_backup_path'] = str(out_path)
@@ -1475,115 +1473,6 @@ class SaveInterface(InterfaceObject):
 
         self._backup_writer = None
 
-    def resolve_protocol(self, session_data):
-        """
-        Resolve duplicate-session handling before saving.
-
-        Args:
-            session_data: SessionData instance to save.
-
-        Returns:
-            True when saving should continue, otherwise False.
-        """
-        def _norm(x):
-            return (x or "").strip()
-        
-        def _get_existing_duration(ws, start_col):
-            try:
-                vals = ws.get(f"{rowcol_to_a1(4, start_col)}:{rowcol_to_a1(ws.row_count, start_col + 1)}")
-            except Exception:
-                return None
-
-            pending_key = None
-
-            for row in vals:
-                key = str(row[0]).strip() if len(row) > 0 else ""
-                value = row[1] if len(row) > 1 else ""
-
-                if key:
-                    pending_key = key
-
-                if pending_key == "duration_sec":
-                    try:
-                        return float(value)
-                    except Exception:
-                        return None
-
-            return None
-        
-        def _find_existing_block(wb):
-            target_date = _norm(session_data.meta.get('date', ""))
-            target_animal = _norm(f"Animal {session_data.meta.get('animal', '')}")
-            target_phase = _norm(f"Phase {session_data.meta.get('phase', '')}")
-
-            try:
-                ws = wb.worksheet("Metadata")
-            except Exception:
-                return None
-
-            max_col = len(ws.row_values(2))
-            if max_col <= 0:
-                return None
-
-            header_rng = f"A1:{rowcol_to_a1(2, max_col)}"
-            header = ws.get(header_rng)
-
-            row1 = header[0] if len(header) > 0 else []
-            row2 = header[1] if len(header) > 1 else []
-
-            for c in range(1, max_col + 1, 2):
-                date_val = _norm(row1[c-1] if (c - 1) < len(row1) else "")
-                animal_val = _norm(row2[c-1] if (c - 1) < len(row2) else "")
-                phase_val = _norm(row2[c] if c < len(row2) else "")
-
-                if (date_val == target_date) and (animal_val == target_animal) and (phase_val == target_phase):
-                    return {
-                        "worksheet": ws,
-                        "start_col": c,
-                        "duration_sec": _get_existing_duration(ws, c)
-                        }
-
-            return None
-
-        session_data.overwrite_confirmed = False
-
-        while True:
-            _require_online()
-
-            workbook_id = session_data.meta.get('workbook_id')
-            if not workbook_id:
-                session_data.overwrite_confirmed = True
-                return True
-
-            wb = _sheets_client().open_by_key(workbook_id)
-            existing = _find_existing_block(wb)
-            if existing is None:
-                session_data.overwrite_confirmed = True
-                return True
-
-            prev_duration = existing.get('duration_sec')
-            curr_duration = float(session_data.meta.get('duration_sec') or 0)
-
-            auto_overwrite = (prev_duration is not None
-                              and prev_duration < self.VALID_SESSION_S
-                              and curr_duration > self.VALID_SESSION_S)
-            if auto_overwrite:
-                session_data.overwrite_confirmed = True
-                return True
-
-            overwrite_raw = input("A training session has already been recorded for this animal/phase today.\n"
-                                  "Do you want to overwrite the earlier session with this session's data? [y/N]:  ")
-            if _is_affirmative(overwrite_raw):
-                session_data.overwrite_confirmed = True
-                return True
-
-            exit_raw = input("Skip Google Sheets save and keep the local backup? [y/N]:  ")
-            if _is_affirmative(exit_raw):
-                session_data.overwrite_confirmed = False
-                return False
-
-            TrainerInterface().confirm_meta(session_data)
-
     def save_data(self, session_data):
         """
         Save session data into the configured Google Sheets workbook.
@@ -1604,59 +1493,18 @@ class SaveInterface(InterfaceObject):
         
         client_id = FileLock._get_client_id()
 
-        def _norm(x):
-            """Normalize a header value for comparison.
-
-            Args:
-                x: Value to normalize.
-
-            Returns:
-                Stripped string value.
-            """
-            return (x or "").strip()
-        
-        def _target_headers():
-            """Build the date, animal, and phase headers for the session.
-
-            Returns:
-                Tuple of normalized date, animal, and phase header strings.
-            """
-            d = _norm(session_data.meta.get("date", ""))
-            a = _norm(f"Animal {session_data.meta.get('animal', '')}")
-            p = _norm(f"Phase {session_data.meta.get('phase', '')}")
-
-            return d, a, p
-        
         def _find_cols(ws):
-            """Find or allocate the two-column block for this session.
+            """Allocate a new column pair or resume this session's upload"""
+            row1 = ws.row_values(1)
 
-            Args:
-                ws: Worksheet to inspect.
+            # reuse columns only when retrying the same session
+            for i in range(1, len(row1), 2):
+                if row1[i] == session_data.meta['session_id']:
+                    return i
 
-            Returns:
-                Tuple of starting column and whether it overwrites existing data.
-            """
-            target_d, target_a, target_p = _target_headers()
-
-            max_col = len(ws.row_values(2))
-            if max_col <= 0:
-                return 1, False
-            
-            header_rng = f'A1:{rowcol_to_a1(2, max_col)}'
-            header = ws.get(header_rng)
-            row1 = header[0] if len(header) > 0 else []
-            row2 = header[1] if len(header) > 1 else []
-
-            for c in range(1, max_col + 1, 2):
-                d_val = _norm(row1[c-1] if (c - 1) < len(row1) else "")
-                a_val = _norm(row2[c-1] if (c-1) < len(row2) else "")
-                p_val = _norm(row2[c] if c < len(row2) else "")
-
-                if (d_val == target_d) and (a_val == target_a) and (p_val == target_p):
-                    return c, True
-            
-            new_col = (((max_col + 1) // 2) * 2) + 1
-            return new_col, False
+            # allocate the next available two-column block
+            width = max(len(row1), len(ws.row_values(2)))
+            return 2 * ((width + 1) // 2) + 1
 
         def _batch_write_cols(ws, start_row, start_col, data, chunk_rows=2000, group_chunks=10):
             """Write two-column data to a worksheet in grouped batches.
@@ -1760,28 +1608,17 @@ class SaveInterface(InterfaceObject):
                 lock.update()
                 lock.reset()
 
-                start_col, overwrite = _find_cols(ws)
-                if overwrite and not getattr(session_data, "overwrite_confirmed", False):
-                    raise RuntimeError("Refusing to overwrite existing session data without save-protocol confirmation")
-
+                start_col = _find_cols(ws)
                 needed_cols = start_col + 1
 
                 if ws.col_count < needed_cols:
                     ws.add_cols(needed_cols - ws.col_count)
 
-                if overwrite:
-                    clear_rng = f'{rowcol_to_a1(1, start_col)}:{rowcol_to_a1(ws.row_count, start_col + 1)}'
-                    
-                    lock.update()
-                    lock.reset()
-
-                    ws.batch_clear([clear_rng])
-                
                 header_rng = f'{rowcol_to_a1(1, start_col)}:{rowcol_to_a1(2, start_col + 1)}'
                 skip_rng = f'{rowcol_to_a1(3, start_col)}:{rowcol_to_a1(3, start_col + 1)}'
 
                 header = [
-                    [session_data.meta['date'], ""],
+                    [session_data.meta['date'], session_data.meta['session_id']],
                     [f"Animal {session_data.meta['animal']}", f"Phase {session_data.meta['phase']}"]
                     ]
                 
@@ -1860,11 +1697,13 @@ class SaveInterface(InterfaceObject):
         except Exception:
             mm_dd_yyyy = datetime.now().strftime("%m-%d-%Y")
 
-        out_name = f'raw_cap_{animal_str}_{phase_str}_{mm_dd_yyyy}.json'
+        session_id = session_data.meta['session_id']
+        out_name = f"raw_cap_{animal_str}_{phase_str}_{mm_dd_yyyy}_id={session_id}.json"
         out_path = SCRIPT_DIR / out_name
 
         payload = {
             "meta": {
+                "session_id": session_id,
                 "animal": animal_id,
                 "phase": str(session_data.meta.get("phase", "")),
                 "date": date_str,
@@ -1883,7 +1722,7 @@ class SaveInterface(InterfaceObject):
 
     def save_local(self, session_data):
         """
-        Save one completed session per animal, phase, and date
+        Save one complete JSON file per unique session ID
         """
         if session_data is None:
             raise ValueError("No session data to save")
@@ -1895,37 +1734,9 @@ class SaveInterface(InterfaceObject):
         animal = str(session_data.meta.get("animal", "UNKNOWN"))
         phase = str(session_data.meta.get("phase", "0"))
 
-        stem = f"date={date}_animal={animal}_phase={phase}"
+        session_id = session_data.meta['session_id']
+        stem = f"date={date}_animal={animal}_phase={phase}_id={session_id}"
         out_path = BACKUP_DIR / f"{stem}_complete.json"
-
-        legacy = list(BACKUP_DIR.glob(f"{stem}_id=*_complete.json"))
-        existing = [p for p in [out_path, *legacy] if p.is_file()]
-
-        if existing:
-            previous = max(existing, key=lambda p: p.stat().st_mtime)
-
-            try:
-                old_data = json.loads(previous.read_text(encoding="utf-8"))
-                old_duration = float(old_data.get("meta", {}).get("duration_sec"))
-            except (OSError, ValueError, TypeError, AttributeError):
-                old_duration = None
-
-            new_duration = float(session_data.meta.get("duration_sec") or 0)
-            auto_overwrite = (old_duration is not None
-                              and old_duration < self.VALID_SESSION_S
-                              and new_duration > self.VALID_SESSION_S)
-
-            if not auto_overwrite:
-                choice = input("A local session already exists for this animal/phase today.\n"
-                               "Overwrite the earlier session? [y/N]:  ")
-
-                if not _is_affirmative(choice):
-                    self.finish_backup(delete=False)
-                    print("Existing complete session retained; "
-                          f"new recovery data kept in {RECOVERY_DIR}",
-                          flush=True)
-
-                    return None
 
         payload = session_data.to_dict()
         payload['meta'].pop("_backup_path", None)
@@ -1951,15 +1762,6 @@ class SaveInterface(InterfaceObject):
         except Exception as e:
             print(f"[WARNING] Complete JSON saved, but recovery cleanup failed: {e}",
                   flush=True)
-
-        for old_path in legacy:
-            try:
-                old_path.unlink(missing_ok=True)
-                old_incremental = old_path.with_name(old_path.name.removesuffix("_complete.json") + ".json")
-                old_incremental.unlink(missing_ok=True)
-            except OSError as e:
-                print(f"[WARNING] Could not remove obsolete backup {old_path}: {e}",
-                      flush=True)
 
         return out_path
 
@@ -2488,6 +2290,7 @@ class SessionData:
         self.meta = {
             "client": None,
             "workbook_id": None,
+            "session_id": uuid.uuid4().hex,
             "date": date_str,
             "animal": animal_id,
             "phase": phase_id,
@@ -3655,20 +3458,22 @@ def setup(interfaces=None):
             except Exception:
                 yyyy_mm_dd = datetime.now().strftime("%Y-%m-%d")
 
-            video_dir = VIDEO_BASE_DIR / f"{yyyy_mm_dd}" / f"Animal {animal_id} - Phase {phase_id}"
+            video_dir = (VIDEO_BASE_DIR / yyyy_mm_dd
+                         / f"Animal {animal_id} - Phase {phase_id}"
+                         / session_data.meta['session_id'])
 
-            try:
-                camera = FLIRCamera(output_dir=str(video_dir),
-                                    animal_id=animal_id,
-                                    phase_id=phase_id,
-                                    date_str=yyyy_mm_dd,
-                                    ts_fcn=_get_ts)
-                camera.configure()
-            except Exception as e:
-                print(f"\n[WARNING] Video requested, but the camera could not be initialized"
-                      "\nContinuing without video...\n",
-                      flush=True)
-                camera = None
+            # try:
+            #     camera = FLIRCamera(output_dir=str(video_dir),
+            #                         animal_id=animal_id,
+            #                         phase_id=phase_id,
+            #                         date_str=yyyy_mm_dd,
+            #                         ts_fcn=_get_ts)
+            #     camera.configure()
+            # except Exception as e:
+            #     print(f"\n[WARNING] Video requested, but the camera could not be initialized"
+            #           "\nContinuing without video...\n",
+            #           flush=True)
+            #     camera = None
 
         session_data.meta['video_active'] = bool(camera is not None)
 
@@ -4311,18 +4116,13 @@ if __name__ == "__main__":
                     elif interfaces.user.confirm_save():
                         if OFFLINE_MODE:
                             local_path = interfaces.saving.save_local(session_data)
-                        elif interfaces.saving.resolve_protocol(session_data):
-                            if OFFLINE_MODE:
-                                local_path = interfaces.saving.save_local(session_data)
-                            else:
-                                saved = interfaces.saving.save_session(session_data)
-
-                                if saved:
-                                    interfaces.saving.save_raw(session_data)
-                                else:
-                                    local_path = interfaces.saving.last_local_path
                         else:
-                            local_path = interfaces.saving.save_local(session_data)
+                            saved = interfaces.saving.save_session(session_data)
+
+                            if saved:
+                                interfaces.saving.save_raw(session_data)
+                            else:
+                                local_path = interfaces.saving.last_local_path
                     else:
                         if OFFLINE_MODE or interfaces.user.confirm_local_save():
                             local_path = interfaces.saving.save_local(session_data)

@@ -67,15 +67,19 @@ def _norm_date(d_str):
     return f"{int(m)}/{int(d)}/{y}"
 
 
-def _date_to_day(d_str):
-    d_str = d_str.strip().lstrip('0')
-    dt = datetime.strptime(d_str, '%m/%d/%Y')
-    
-    return f"{dt.strftime('%b')}-{dt.day}"
-
-
 def _parse_date(d_str):
-        return datetime.strptime(d_str, '%m/%d/%Y').date()
+    return datetime.strptime(d_str.partition("#")[0], "%m/%d/%Y").date()
+
+
+def _session_sort_key(label):
+    return _parse_date(label), int(label.partition("#")[2] or 1)
+
+
+def _date_to_day(d_str):
+    dt, run = _session_sort_key(d_str)
+    suffix = f" #{run}" if run > 1 else ""
+
+    return f"{dt.strftime('%b')}-{dt.day}{suffix}"
 
 
 def _require_env(name):
@@ -217,7 +221,7 @@ def _parse_header(col1, col2):
     a_str = str(col1[1].split(" ")[1].strip().upper())
     p_str = int(col2[1].split(" ")[1].strip())
 
-    return d_str, a_str, p_str
+    return d_str, a_str, p_str, str(col2[0] or "").strip()
 
 
 def _build_col_map(raw):
@@ -235,8 +239,20 @@ def _build_col_map(raw):
             continue
 
         cols = cols_by_sheet[sheet]
+        legacy_counts = {}
+
         for c in range(0, len(cols) - 1, 2):
-            key = _parse_header(cols[c], cols[c+1])
+            if not cols[c][0] and not cols[c+1][0]:
+                continue
+
+            date, animal, phase, sid = _parse_header(cols[c], cols[c+1])
+            base = (date, animal, phase)
+
+            if not sid:
+                legacy_counts[base] = legacy_counts.get(base, 0) + 1
+                sid = f"legacy-{legacy_counts[base]}"
+
+            key = (*base, sid)
             _ensure_key(key)
             col_map[key][sheet] = (c, c+1)
     
@@ -275,13 +291,16 @@ def plot_hit_rates(trial_map):
     animals = list(trial_map.keys())
     dates = sorted(
         {d for tm in trial_map.values() for d in tm.keys()},
-        key=_parse_date
+        key=_session_sort_key
         )
     
     rate_map = {a: dict() for a in animals}
 
     for animal, tm in trial_map.items():
         for date, trials in tm.items():
+            if not trials:
+                continue
+
             results = [tr.result for tr in trials]
             n_hits = sum(1 for r in results if r == "hit")
             rate = (n_hits / len(results)) * 100.0
@@ -332,7 +351,7 @@ def plot_hit_rates(trial_map):
         if not all_rates:
             continue
 
-        avg_rate = math.exp(sum(math.log(r) for r in all_rates) / len(all_rates))
+        avg_rate = 0.0 if 0 in all_rates else math.exp(sum(math.log(r) for r in all_rates) / len(all_rates))
 
         avg_xy['date'].append(date)
         avg_xy['x'].append(i - 0.5)
@@ -466,7 +485,7 @@ def plot_trial_counts(trial_map):
             
             count_map[animal].update({date: {"x": xs, "y": ys}})
     
-    dates_sorted = sorted((_norm_date(d) for d in dates), key=_parse_date)
+    dates_sorted = sorted(dates, key=_session_sort_key)
     cmap = {d: plt.get_cmap('tab10')(i % 10) for i, d in enumerate(dates_sorted)}
 
     # max_trials = max(cm_series['y'][-1]
@@ -487,7 +506,7 @@ def plot_trial_counts(trial_map):
         cm = count_map.get(animal, dict())
 
         for date, cm_series in cm.items():
-            d = _norm_date(date)
+            d = date
             if d not in cmap:
                 continue
 
@@ -577,7 +596,7 @@ def plot_trial_rates(trial_map):
             
             rate_map[animal].update({date: {"x": xs, "y": rates}})
     
-    dates_sorted = sorted((_norm_date(d) for d in dates), key=_parse_date)
+    dates_sorted = sorted(dates, key=_session_sort_key)
     cmap = {d: plt.get_cmap('tab10')(i % 10) for i, d in enumerate(dates_sorted)}
 
     fig, axes = plt.subplots(2, 2,
@@ -588,7 +607,7 @@ def plot_trial_rates(trial_map):
 
     for ax, animal in zip(axes, animals):
         for date, rm_series in rate_map.get(animal, dict()).items():
-            d = _norm_date(date)
+            d = date
             if d not in cmap:
                 continue
 
@@ -636,7 +655,7 @@ def plot_trial_times(trial_map):
     animals = list(trial_map.keys())
     dates = sorted(
         {d for tm in trial_map.values() for d in tm.keys()},
-        key=_parse_date
+        key=_session_sort_key
         )
 
     duration_map = {a: dict() for a in animals}
@@ -660,6 +679,9 @@ def plot_trial_times(trial_map):
         dm = duration_map[animal]
         
         for date, xy_series in dm.items():
+            if not xy_series:
+                continue
+
             t0 = xy_series[0][0]
 
             xs = [((x - t0) / 60.0) for x, _ in xy_series]
@@ -736,14 +758,14 @@ def plot_outcomes(trial_map):
     fig, axes = plt.subplots(4, 1,
                              figsize=(8.5, 8.0),
                              sharex=False,
-                             sharey=True)
+                             sharey=False)
     axes = axes.ravel()
 
     cmap = ListedColormap(['#000000', "#00dd00", "#ff0f0f"])
     norm = BoundaryNorm([-0.5, 0.5, 1.5, 2.5], cmap.N)
 
     for ax, animal in zip(axes, animals):
-        dates = sorted(out_map[animal].keys(), key=_parse_date)
+        dates = sorted(out_map[animal].keys(), key=_session_sort_key)
 
         if not dates or max_trials == 0:
             ax.set_title(f'Animal {animal}')
@@ -893,10 +915,6 @@ def load_workbook(workbook_id):
 def extract_sessions(raw, target_dates=None):
     col_map, cols_by_sheet = _build_col_map(raw)
 
-    col_map = {
-        (_norm_date(k[0]), k[1], k[2]): v
-        for k, v in col_map.items()
-        }
     cols_by_sheet = {
         sheet: [c[2:] for c in cols]
         for sheet, cols in cols_by_sheet.items()
@@ -1017,7 +1035,7 @@ def extract_sessions(raw, target_dates=None):
 
 
 def parse_trials(key, data):
-    date, animal, phase = key
+    date, animal, phase, session_id = key
 
     evt = data['event']
     enc = data['encoder']
@@ -1030,6 +1048,7 @@ def parse_trials(key, data):
 
     for n, (k1, k2) in enumerate(zip(start_idx, stop_idx), start=1):
         tr = Trial(date, animal, phase, index=n)
+        tr.session_id = session_id
 
         ts = evt['timestamps'][k1:k2]
         vals = evt['values'][k1:k2]
@@ -1059,9 +1078,9 @@ def parse_trials(key, data):
 def print_session_summary(sessions, animals):
     sessions_by_animal = {animal: [] for animal in animals}
 
-    for date, animal, phase in sessions.keys():
+    for date, animal, phase, session_id in sessions:
         if animal in sessions_by_animal:
-            sessions_by_animal[animal].append((date, int(phase)))
+            sessions_by_animal[animal].append((date, int(phase), session_id))
 
     for animal in animals:
         print()
@@ -1081,15 +1100,22 @@ def process_sessions(sessions, animals):
     trial_map = {a: dict() for a in animals}
     session_map = {a: dict() for a in animals}
 
+    run_counts = {}
+
     for key, data in sessions.items():
-        date, animal, phase = key
-        if phase < 3:
+        date, animal, phase, session_id = key
+
+        if animal not in trial_map or phase < 3:
             continue
 
-        trials = parse_trials(key, data)
-        
-        trial_map[animal].update({date: trials})
-        session_map[animal].update({date: data})
+        group = (animal, date)
+        run = run_counts.get(group, 0) + 1
+        run_counts[group] = run
+
+        label = date if run == 1 else f"{date}#{run}"
+
+        trial_map[animal][label] = parse_trials(key, data)
+        session_map[animal][label] = dict(data, session_id=session_id, phase=phase)
     
     return trial_map, session_map
 
