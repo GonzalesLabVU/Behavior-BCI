@@ -22,7 +22,7 @@ from threading import Thread, Event, Lock, Timer
 import serial
 import serial.tools.list_ports
 from cursor_utils import BCI, ABORT_EVT
-from camera_utils import FLIRCamera
+# from camera_utils import FLIRCamera
 from dashboard_utils import write_fields, log_session, log_notification
 from sheets_utils import ResilientHTTPClient
 from TCPClient import PrairieClient
@@ -3609,7 +3609,9 @@ def setup(interfaces=None):
 
         side_override = user_proxy.prompt_side() if phase_id in {"4", "5"} else None
 
-        video_active = user_proxy.prompt_video()
+        # video_active = user_proxy.prompt_video()
+        video_active = False
+        print("\n[INFO] FLIR video recording temporarily disabled\n", flush=True)
 
         imaging_active = user_proxy.prompt_imaging()
         img_start_t = None

@@ -726,10 +726,11 @@ try {
         }
     }
 
-    Write-Host "Checking for PySpin installation..."
-    if (-not (Install-PySpinWheel)) {
-        Write-Host "[WARNING] PySpin isn't importable in this venv"
-    }
+    # Write-Host "Checking for PySpin installation..."
+    # if (-not (Install-PySpinWheel)) {
+    #     Write-Host "[WARNING] PySpin isn't importable in this venv"
+    # }
+    Write-Host "[INFO] PySpin validation temporarily disabled"
 
     if (-not (Initialize-ArduinoCli)) {
         Exit-Fatal "Arduino CLI or required firmware dependencies unavailable"
