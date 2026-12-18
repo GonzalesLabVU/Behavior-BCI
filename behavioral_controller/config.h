@@ -44,7 +44,13 @@ const unsigned long EVENT_PULSE_US = 11111;
 const unsigned long EVENT_IPI_US = 11111;
 const unsigned long EVENT_TRAIN_GAP_US = 40000;
 
+static constexpr unsigned long RAW_INTERVAL_MS = 10;
+static constexpr unsigned long RAW_TIMEOUT_MS = 1000;
+
 // GLOBALS
+extern bool raw_enabled;
+extern unsigned long raw_renewed_ms;
+
 static unsigned long session_T = MINUTES(45);
 static unsigned long trial_T = SECONDS(30);
 static unsigned long delay_T = SECONDS(3);

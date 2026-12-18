@@ -1423,11 +1423,11 @@ class SaveInterface(InterfaceObject):
         """
         Queue this trial's new events for the background backup writer.
 
-        Only the evt/enc/raw entries added since the previous call are
-        included (see SessionData.new_since_backup), so the backup file
-        stores one small, additive record per trial rather than a full
-        session snapshot every time. This call itself is non-blocking;
-        the disk write happens on BackupWriter's background thread.
+        Only the evt/enc/img entries added since the previous call are
+        included (see SessionData.diff), so the backup file stores one
+        small, additive record per trial rather than a full session
+        snapshot every time. This call itself is non-blocking; the disk
+        write happens on BackupWriter's background thread.
 
         Args:
             session_data: SessionData instance to persist.
@@ -1665,60 +1665,6 @@ class SaveInterface(InterfaceObject):
                         exc_proxy = ExceptionInterface(session_data.meta.get("animal", "UNKNOWN"),
                                                        session_data.meta.get("phase", "0"))
                         exc_proxy.log_and_commit(e)
-
-    def save_raw(self, session_data):
-        """Save raw capacitive sensor data to a local JSON file.
-
-        Args:
-            session_data: SessionData instance containing raw cap data.
-
-        Returns:
-            Path to the saved file, or None when no raw data is available.
-        """
-        if session_data is None:
-            return None
-
-        cap = session_data.raw.get('cap', {})
-        ts_list = cap.get('timestamps', [])
-        val_list = cap.get('values', [])
-
-        if not ts_list:
-            return None
-
-        animal_id = str(session_data.meta.get("animal", "UNKNOWN"))
-        animal_str = f'Animal={animal_id}'
-
-        phase_id = str(session_data.meta.get("phase", "0"))
-        phase_str = f'Phase={phase_id}'
-
-        date_str = str(session_data.meta.get("date", "")).strip()
-        try:
-            mm_dd_yyyy = datetime.strptime(date_str, "%m/%d/%Y").strftime("%m-%d-%Y")
-        except Exception:
-            mm_dd_yyyy = datetime.now().strftime("%m-%d-%Y")
-
-        session_id = session_data.meta['session_id']
-        out_name = f"raw_cap_{animal_str}_{phase_str}_{mm_dd_yyyy}_id={session_id}.json"
-        out_path = SCRIPT_DIR / out_name
-
-        payload = {
-            "meta": {
-                "session_id": session_id,
-                "animal": animal_id,
-                "phase": str(session_data.meta.get("phase", "")),
-                "date": date_str,
-            },
-            "data": {
-                "timestamps": ts_list,
-                "values": val_list,
-            },
-        }
-
-        with open(out_path, 'w', encoding='utf-8') as out_file:
-            json.dump(payload, out_file, indent=4)
-
-        print(f'Saved raw data locally to {out_path.name}', flush=True)
-        return out_path
 
     def save_local(self, session_data):
         """
@@ -1998,6 +1944,168 @@ SESSION_PUSHED = 0
 # ---------------------------
 # SERIAL INTERFACE
 # ---------------------------
+class RawDisplay:
+    """Keep a temporary footer below normal console output, including DEV logs"""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.lock = Lock()
+        self.visible = False
+        self.at_start = True
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+    def _erase(self):
+        if self.visible:
+            self.stream.write("\r\x1b[J")
+            self.visible = False
+
+    def write(self, text):
+        with self.lock:
+            if text:
+                self._erase()
+                self.at_start = text.endswith("\n")
+
+            return self.stream.write(text)
+
+    def show(self, rows):
+        with self.lock:
+            self._erase()
+
+            if rows and self.at_start:
+                width = max(1, shutil.get_terminal_size().columns - 1)
+                lines = "\n".join(row[:width] for row in rows)
+
+                self.stream.write(f"{lines}\n\x1b[{len(rows)}A\r")
+                self.visible = True
+
+            self.stream.flush()
+
+
+class RawMonitor:
+    """One event-driven Spacebar hook and a worker independent of the trial queue"""
+
+    def __init__(self, link):
+        self.link = link
+        self.held = False       # physical Spacebar key state
+        self.enabled = False    # confirmed by "ACK V"
+        self.keys = Queue()
+        self.rows = deque(maxlen=20)
+        self.acks = {"ACK V": Event(), "ACK v": Event()}
+        self.finished = Event()
+        self.worker = Thread(target=self._run, daemon=True)
+        self.unhook = None
+
+    def _key(self, event):
+        down = event.event_type == keyboard.KEY_DOWN
+
+        if down != self.held and not self.finished.is_set():
+            self.held = down
+            self.keys.put(down)
+
+    def start(self):
+        try:
+            if not sys.stdout.isatty():
+                raise RuntimeError("interactive console required")
+
+            self.display = RawDisplay(sys.stdout)
+            self.unhook = keyboard.hook_key("space", self._key)
+
+            sys.stdout = self.display
+            self.worker.start()
+        except Exception as e:
+            self.stop()
+            print(f"[WARNING] Spacebar raw output unavailable ({e})", flush=True)
+
+    def stop(self):
+        self.finished.set()
+        self.held = False
+        self.keys.put(None)
+
+        if self.unhook:
+            try:
+                self.unhook()
+            except Exception as e:
+                print(f"[WARNING] Spacebar hook cleanup failed ({e})", flush=True)
+
+            self.unhook = None
+
+        if self.worker.is_alive():
+            self.worker.join(timeout=1.6)
+
+        if hasattr(self, "display") and sys.stdout is self.display:
+            sys.stdout = self.display.stream
+
+    def _send(self, packet):
+        if not self.link.write_lock.acquire(timeout=0.25):
+            raise TimeoutError("serial port busy")
+
+        try:
+            if packet == b"~" and not self.held:
+                return
+
+            self.link.ser.write(packet)
+        finally:
+            self.link.write_lock.release()
+
+    def _switch(self, on):
+        cmd = "V" if on else "v"
+        ack = self.acks[f"ACK {cmd}"]
+        ack.clear()
+        self._send(cmd.encode("ascii"))
+
+        if not ack.wait(0.5):
+            self.enabled = False
+            self.rows.clear()
+
+            if not self.link.ended:
+                print(f"[WARNING] Spacebar raw output unavailable (no ACK for {cmd!r}); "
+                      "Press Space again to retry", flush=True)
+
+            return
+
+        self.enabled = on
+
+    def _run(self):
+        try:
+            while True:
+                try:
+                    down = self.keys.get(timeout=(1/30 if self.enabled else None))
+                except Empty:
+                    if self.held and not self.finished.is_set():
+                        if time.monotonic() >= renew_at:
+                            self._send(b"~")
+                            renew_at = time.monotonic() + 0.25
+
+                        self.display.show(self.rows.copy())
+
+                    continue
+
+                if down and not self.finished.is_set():
+                    self.rows.clear()
+                    self._switch(True)
+                    renew_at = time.monotonic() + 0.25
+                elif self.enabled:
+                    self.display.show(())
+                    self.rows.clear()
+
+                    if not self.link.stop_evt.is_set() and not self.link.ended:
+                        self._switch(False)
+
+                if down is None:
+                    break
+        except Exception as e:
+            if not self.link.ended:
+                print(f"[WARNING] Spacebar raw output unavailable ({e})", flush=True)
+        finally:
+            self.finished.set()
+            self.held = False
+            self.enabled = False
+            self.display.show(())
+            self.rows.clear()
+
+
 class ArduinoLink:
     EPHYS_START_STRING = "R1"
     EPHYS_STOP_STRING = "R2"
@@ -2017,6 +2125,8 @@ class ArduinoLink:
         self.active = ser is not None and ser.is_open
         self.stop_evt = Event()
         self.ack_evt = Event()
+        self.ended = False
+        self.monitor = RawMonitor(self)
         self.write_lock = Lock()
         self.msg_q = Queue()
         self._reader = Thread(target=self._reader_loop, daemon=True)
@@ -2036,6 +2146,19 @@ class ArduinoLink:
                 if not line:
                     continue
 
+                if line in self.monitor.acks:
+                    if line == "ACK V":
+                        self.monitor.rows.clear()
+
+                    self.monitor.acks[line].set()
+                    continue
+
+                if line.startswith("[RAW] "):
+                    if self.monitor.held and line.isprintable():
+                        self.monitor.rows.append(line)
+
+                    continue
+
                 if self.verbose:
                     print(f"[RECV]  {time.time():.3f}  {line!r}", flush=True)
 
@@ -2050,6 +2173,7 @@ class ArduinoLink:
                     continue
 
                 if line == self.FINISH_STRING:
+                    self.ended = True
                     self.msg_q.put(("END", ts, None))
                     continue
 
@@ -2062,12 +2186,6 @@ class ArduinoLink:
                     payload = line.split("]", 1)[1].strip()
                     self.msg_q.put(("ENC", ts, payload))
                     continue
-
-                if line.startswith("[RAW]"):
-                    payload = line.split("]", 1)[1].strip()
-                    self.msg_q.put(("RAW", ts, payload))
-                    continue
-
         except Exception as e:
             try:
                 self.msg_q.put(("ERR", _get_ts(), e))
@@ -2314,18 +2432,12 @@ class SessionData:
         self.evt = {"timestamps": [], "values": []}
         self.enc = {"timestamps": [], "values": []}
         self.img = {"start_ts": [], "stop_ts": []}
-        self.raw = {
-            "evt": {"timestamps": [], "values": []},
-            "cap": {"timestamps": [], "values": []}
-            }
 
         self._backup_cursor = {
             "evt": 0,
             "enc": 0,
             "img_start": 0,
-            "img_stop": 0,
-            "raw_evt": 0,
-            "raw_cap": 0
+            "img_stop": 0
             }
 
     def _ensure_session_tracking(self):
@@ -2377,47 +2489,21 @@ class SessionData:
         self.enc["timestamps"].append(ts)
         self.enc["values"].append(payload)
 
-    def add_raw_cap(self, ts, payload):
-        """Append a raw capacitive sensor sample when it parses as an integer.
-
-        Args:
-            ts: Sample timestamp string.
-            payload: Raw sample payload.
-        """
-        try:
-            v = int(str(payload).strip())
-        except Exception:
-            return
-
-        self.raw["cap"]["timestamps"].append(ts)
-        self.raw["cap"]["values"].append(v)
-    
-    def add_raw_evt(self, ts, payload):
-        """Append a raw event marker.
-
-        Args:
-            ts: Event timestamp string.
-            payload: Raw event payload.
-        """
-        self.raw["evt"]["timestamps"].append(ts)
-        self.raw["evt"]["values"].append(str(payload))
-
     def any_data(self, field=None):
-        """Check whether session data has been collected.
+        """
+        Check whether session data has been collected
 
         Args:
-            field: Optional field name to check: evt, enc, img, or raw.
+            field: Optional field name to check: evt, enc, or img
 
         Returns:
-            True when the selected data exists, otherwise False.
+            True when the selected data exists, otherwise False
         """
         if field is None:
             return (
                 bool(self.evt["timestamps"]) or
                 bool(self.enc["timestamps"]) or
-                bool(self.img['start_ts']) or
-                bool(self.raw["evt"]["timestamps"]) or
-                bool(self.raw["cap"]["timestamps"])
+                bool(self.img["start_ts"])
                 )
         
         match field:
@@ -2427,14 +2513,12 @@ class SessionData:
                 return bool(self.enc['timestamps'])
             case "img":
                 return bool(self.img['start_ts'])
-            case "raw":
-                return bool(self.raw['cap']['timestamps'])
         
-        raise ValueError(f"Invalid field: {field!r} (Expected one of: None, 'evt', 'enc', 'raw')")
+        raise ValueError(f"Invalid field: {field!r} (Expected one of: None, 'evt', 'enc', 'img')")
 
     def diff(self, trial_n=None):
         """
-        Return only the evt/enc/raw entries added since the last call to
+        Return only the evt/enc/img entries added since the last call to
         this method (or since session start, on the first call), advancing
         the internal backup cursor past them.
 
@@ -2470,18 +2554,9 @@ class SessionData:
         evt_slice = _slice(self.evt, "evt")
         enc_slice = _slice(self.enc, "enc")
         img_slice = _slice(self.img, "img")
-        raw_evt_slice = _slice(self.raw["evt"], "raw_evt")
-        raw_cap_slice = _slice(self.raw["cap"], "raw_cap")
 
-        has_new = any(
-            s['timestamps'] 
-            for s in (
-                evt_slice,
-                enc_slice,
-                raw_evt_slice,
-                raw_cap_slice
-                )
-            ) or img_slice['start_ts'] or img_slice['stop_ts']
+        has_new = (evt_slice['timestamps'] or enc_slice['timestamps'] or
+                   img_slice['start_ts'] or img_slice['stop_ts'])
 
         if not has_new:
             return None
@@ -2491,16 +2566,15 @@ class SessionData:
             "written_at": _utc_ts(),
             "evt": evt_slice,
             "enc": enc_slice,
-            "img": img_slice,
-            "raw_evt": raw_evt_slice,
-            "raw_cap": raw_cap_slice
+            "img": img_slice
             }
 
     def to_dict(self):
-        """Convert the session data to JSON-safe dictionaries.
+        """
+        Convert the session data to JSON-safe dictionaries
 
         Returns:
-            Dictionary containing metadata, event, encoder, imaging, and raw data.
+            Dictionary containing metadata, event, encoder, and imaging data
         """
         def _json_safe(x):
             """Recursively convert values to JSON-safe primitives.
@@ -2546,8 +2620,7 @@ class SessionData:
             'meta': _json_safe(meta_out),
             'evt': _json_safe(self.evt),
             'enc': _json_safe(self.enc),
-            'img': _json_safe(self.img),
-            'raw': _json_safe(self.raw)
+            'img': _json_safe(self.img)
             }
 
     @property
@@ -3804,6 +3877,8 @@ def main(link, session_data, cursor, client=None, camera=None, interfaces=None):
     first_trial = True
 
     try:
+        link.monitor.start()
+
         while link.ser and link.ser.is_open:
             if cursor is not None and ABORT_EVT.is_set():
                 raise KeyboardInterrupt
@@ -3844,9 +3919,6 @@ def main(link, session_data, cursor, client=None, camera=None, interfaces=None):
 
                 break
 
-            if typ == "RAW":
-                session_data.add_raw_cap(ts, payload)
-
             if typ == "EVT":
                 p = str(payload)
 
@@ -3874,7 +3946,7 @@ def main(link, session_data, cursor, client=None, camera=None, interfaces=None):
                     last_outcome = None
                     trial_start_ms = _ts_to_ms(ts)
 
-                if p == 'r_cue':
+                if p in {'r_cue', 'lick'}:
                     session_data.add_evt(ts, p)
 
                 if p == 'trial_stop':
@@ -3977,9 +4049,6 @@ def main(link, session_data, cursor, client=None, camera=None, interfaces=None):
 
                         pending_next_cfg = (next_trial_n, next_easy, next_side)
 
-                if p in {"hit", "lick"}:
-                    session_data.add_raw_evt(ts, p)
-
             if typ == "ENC":
                 p = str(payload)
                 
@@ -4006,6 +4075,7 @@ def main(link, session_data, cursor, client=None, camera=None, interfaces=None):
         interfaces.exceptions.cache(e, 'main')
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+        link.monitor.stop()
 
         if session_data.meta["t_start"] is None:
             session_data.meta["t_start"] = _ts_to_ms(_get_ts())
@@ -4119,9 +4189,7 @@ if __name__ == "__main__":
                         else:
                             saved = interfaces.saving.save_session(session_data)
 
-                            if saved:
-                                interfaces.saving.save_raw(session_data)
-                            else:
+                            if not saved:
                                 local_path = interfaces.saving.last_local_path
                     else:
                         if OFFLINE_MODE or interfaces.user.confirm_local_save():

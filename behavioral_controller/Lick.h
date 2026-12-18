@@ -8,6 +8,7 @@ class Lick {
         Lick();
 
         void init(uint16_t touch_threshold, uint16_t release_threshold);
+        int raw();
         void sample();
         bool justTouched();
 

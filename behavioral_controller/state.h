@@ -31,6 +31,8 @@ Timer phase_timer;
 Logger logger;
 
 // GLOBALS
+bool raw_enabled = false;
+unsigned long raw_renewed_ms = 0;
 static bool session_initialized = false;
 static bool trial_hit = false;
 static bool reward_given = false;

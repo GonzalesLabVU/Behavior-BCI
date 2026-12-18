@@ -79,6 +79,8 @@ void loop() {
 
     switch (session_state) {
         case SessionState::MAIN: {
+            logger.beginLoop();
+
             switch (session_cfg.phase) {
                 case 0: run_phase_0(); break;
                 case 1: run_phase_1(); break;
@@ -87,10 +89,16 @@ void loop() {
                 default: run_phase_4_plus(); break;
             }
 
+            logger.sendRaw([] {
+                // logger.write(F("[RAW] "), lick.raw());
+                logger.write(F("[RAW] "), session_timer.timeElapsed());
+            });
             break;
         }
 
         case SessionState::CLEANUP: {
+            raw_enabled = false;
+
             digitalWrite(RECORD_TTL, LOW);
             digitalWrite(EVENT_TTL, LOW);
 

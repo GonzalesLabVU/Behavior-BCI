@@ -1,4 +1,7 @@
 #include "Lick.h"
+#include "Logger.h"
+
+extern Logger logger;
 
 Lick::Lick():
     touch_threshold_(0),
@@ -19,9 +22,13 @@ void Lick::init(uint16_t touch_threshold, uint16_t release_threshold) {
     just_touched_ = false;
 }
 
+int Lick::raw() {
+    return logger.readAnalog(SENSOR_PIN);
+}
+
 void Lick::sample() {
-    // read sensor output
-    uint16_t raw = analogRead(SENSOR_PIN);
+    // share this iteration's ADC reading with the optional monitor
+    uint16_t raw = this->raw();
 
     // apply hysteresis to determine contact state
     bool now_touched = prev_touched_

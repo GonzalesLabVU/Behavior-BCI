@@ -47,6 +47,12 @@ static bool readLine(char* buf, size_t cap) {
     while (Serial.available()) {
         char c = (char)Serial.read();
 
+        if (!line_len && (c == 'V' || c == 'v' || c == '~')) {
+            buf[0] = c;
+            buf[1] = '\0';
+            return true;
+        }
+
         if (c == '\n') {
             size_t n = line_len;
 
@@ -387,6 +393,19 @@ static void drainSerial() {
     char line[96];
 
     while (readLine(line, sizeof(line))) {
+        if (strcmp(line, "V") == 0 || strcmp(line, "v") == 0) {
+            raw_enabled = (line[0] == 'V');
+            raw_renewed_ms = millis();
+
+            Serial.println(raw_enabled ? F("ACK V") : F("ACK v"));
+            continue;
+        }
+
+        if (strcmp(line, "~") == 0) {
+            if (raw_enabled) raw_renewed_ms = millis();
+            continue;
+        }
+
         if (strcmp(line, "R1") == 0) {
             digitalWrite(RECORD_TTL, HIGH);
             logger.ack();
