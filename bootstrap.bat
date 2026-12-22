@@ -152,12 +152,23 @@ set "REASON=There are local changes; check the files listed above"
 git diff --name-status --exit-code HEAD -- || goto updatefail
 git diff --cached --name-status --exit-code || goto updatefail
 
-set "REASON=The current branch or its update source needs to be checked"
-git branch --show-current >"%BCI_WORK%\branch" || goto updatefail
+set "REASON=Git could not determine the current branch"
+git branch --show-current >"%BCI_WORK%\branch.raw" || goto updatefail
+
+for /f "usebackq delims=" %%B in ("%BCI_WORK%\branch.raw") do >"%BCI_WORK%\branch" echo(%%B
+
+set "REASON=The repository has no active branch or its branch name is invalid"
+if not exist "%BCI_WORK%\branch" goto updatefail
 findstr /r /x "[a-zA-Z0-9][a-zA-Z0-9._/-]*" "%BCI_WORK%\branch" >nul || goto updatefail
 set /p BCI_BRANCH=<"%BCI_WORK%\branch"
 
-git remote get-url origin >"%BCI_WORK%\origin" || goto updatefail
+set "REASON=Git could not determine the origin repository URL"
+git remote get-url origin >"%BCI_WORK%\origin.raw" || goto updatefail
+
+for /f "usebackq delims=" %%U in ("%BCI_WORK%\origin.raw") do >"%BCI_WORK%\origin" echo(%%U
+
+set "REASON=The update source does not match the authorized Behavior-BCI repository"
+if not exist "%BCI_WORK%\origin" goto updatefail
 findstr /i /l /x /c:"https://github.com/GonzalesLabVU/Behavior-BCI.git" /c:"https://github.com/GonzalesLabVU/Behavior-BCI" /c:"git@github.com:GonzalesLabVU/Behavior-BCI.git" "%BCI_WORK%\origin" >nul || goto updatefail
 
 if "%BCI_OFFLINE%"=="1" goto offline
