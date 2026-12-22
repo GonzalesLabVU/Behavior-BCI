@@ -1,18 +1,17 @@
 /*
 
 !/.gitignore
-!/.gitattributes
 !/LICENSE
 !/README.md
+
 !/session_block_diagram.png
 !/requirements.txt
-!/run.bat
-!/run_offline.bat
-!/launcher.ps1
-!/*.py
 !/animal_map.json
 !/workbooks.json
 
+!/run.bat
+!/bootstrap.bat
+!/*.py
 !/behavioral_controller/
 /behavioral_controller/build/
 
