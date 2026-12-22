@@ -62,7 +62,7 @@ rem ---------------------------
             )
         )
 
-        pause
+        set /p "BCI_ACK=Press Enter to continue . . ."
         del /q "%BCI_WORK%\*" >nul 2>&1
         rd "%BCI_WORK%" 2>nul
         exit /b 1
@@ -72,7 +72,7 @@ rem ---------------------------
         echo ***STOP*** - No completion signal detected
         echo If "run.bat" needs repair, use "bootstrap.bat" after fixing it
 
-        pause
+        set /p "BCI_ACK=Press Enter to continue . . ."
         del /q "%BCI_WORK%\*" >nul 2>&1
         rd "%BCI_WORK%" 2>nul
         exit /b 1
@@ -94,7 +94,7 @@ echo.
 echo ***STOP*** - "run.bat" cannot find the Behavior-BCI project
 echo.
 
-pause
+set /p "BCI_ACK=Press Enter to continue . . ."
 exit /b 1
 
 rem :tempfail
@@ -104,7 +104,7 @@ echo.
 echo ***STOP*** - "run.bat" could not make a temporary working copy
 echo.
 
-pause
+set /p "BCI_ACK=Press Enter to continue . . ."
 exit /b 1
 
 rem :worker
