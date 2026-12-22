@@ -45,8 +45,21 @@ import tempfile
 # ---------------------------
 # BASIC CONFIG
 # ---------------------------
+
 if os.name == "nt":
     import ctypes
+    import msvcrt
+    from ctypes import wintypes as wt
+
+    class _ConsoleRecord(ctypes.Structure):
+        """Windows INPUT_RECORD with its KEY_EVENT fields expanded"""
+        _fields_ = [("kind", wt.WORD),
+                    ("down", wt.BOOL),
+                    ("repeat", wt.WORD),
+                    ("vk", wt.WORD),
+                    ("scan", wt.WORD),
+                    ("char", wt.WORD),
+                    ("modifiers", wt.DWORD)]
 
     _kernel32 = ctypes.windll.kernel32
     _stdout_handle = _kernel32.GetStdHandle(-11)
@@ -238,6 +251,7 @@ EXC_STACK: "deque[dict[str, object]]" = deque()
 # ---------------------------
 # INTERFACE OBJECTS
 # ---------------------------
+
 class InterfaceObject:
     """Small base class for hardware/API/operator boundaries used by
     the training system"""
@@ -474,6 +488,75 @@ class ConsoleInterface(InterfaceObject):
         "value_pads": (6, 5, None, None, 3)
         }
     BLOCK = "\u2588"
+
+    _session_input = None
+
+    def start_session_input(self):
+        """Keep Ctrl+C in this console's input queue during training"""
+        if os.name != "nt":
+            return
+
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = wt.HANDLE(msvcrt.get_osfhandle(sys.stdin.fileno()))
+        mode = wt.DWORD()
+
+        if not api.GetConsoleMode(handle, ctypes.byref(mode)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        records = (_ConsoleRecord * 32)()
+
+        if not api.SetConsoleMode(handle, mode.value & ~0x0001):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        self._session_input = api, handle, mode.value, records
+
+    def stop_requested(self):
+        """Consume pending console events without waiting for a keystroke"""
+        if self._session_input is None:
+            return False
+
+        api, handle, _, records = self._session_input
+        count = wt.DWORD()
+
+        if not api.GetNumberOfConsoleInputEvents(handle, ctypes.byref(count)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        if not count.value:
+            return False
+
+        size = min(count.value, len(records))
+
+        if not api.ReadConsoleInputW(handle, records, size, ctypes.byref(count)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        for i in range(count.value):
+            key = records[i]
+
+            if key.kind != 1 or not key.down:
+                continue
+
+            ctrl = key.modifiers & 0x000C
+            alt = key.modifiers & 0x0003
+
+            if key.char == 3 or (ctrl and not alt and key.vk == ord("C")):
+                return True
+
+        return False
+
+    def restore_session_input(self):
+        """Restore normal input before any save or acknowledgement prompts"""
+        if self._session_input is None:
+            return
+
+        api, handle, original, _ = self._session_input
+
+        if not api.SetConsoleMode(handle, original):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        self._session_input = None
+
+        if not api.FlushConsoleInputBuffer(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
 
     def clear(self):
         """Clear the console window."""
@@ -1930,6 +2013,7 @@ class BehaviorInterfaces:
 # ---------------------------
 # LOGGING
 # ---------------------------
+
 REPO_SLUG = "GonzalesLabVU/Behavior-BCI"
 REPO_BRANCH = "error-logs"
 REPO_REL_PATH = Path("logs") / f"errors_{os.getenv('CLIENT_ID', 'unknown').strip().lower()}.log"
@@ -1944,6 +2028,7 @@ SESSION_PUSHED = 0
 # ---------------------------
 # SERIAL INTERFACE
 # ---------------------------
+
 class RawDisplay:
     """Keep a temporary footer below normal console output, including DEV logs"""
 
@@ -2653,6 +2738,7 @@ def _get_easy(phase, trial_n, K):
 # ---------------------------
 # DATA SAVING
 # ---------------------------
+
 API_SCOPES = ["https://www.googleapis.com/auth/spreadsheets",
               "https://www.googleapis.com/auth/drive"]
 API_CLIENT = None
@@ -3239,6 +3325,7 @@ class FileLock:
 # ---------------------------
 # SHARED
 # ---------------------------
+
 NTP_SERVER = os.getenv("NTP_SERVER", "pool.ntp.org")
 _NTP_EPOCH_DELTA = 2208988800
 _NTP_QUERY_PACKET = b'\x1b' + 47 * b'\0'
@@ -3422,6 +3509,7 @@ def _format_exc_stack():
 # ---------------------------
 # SETUP
 # ---------------------------
+
 def _get_date():
     """Return today's date formatted for session metadata."""
     return datetime.now().strftime("%m/%d/%Y")
@@ -3496,6 +3584,8 @@ def setup(interfaces=None):
             img_start_t, img_stop_t = user_proxy.prompt_imaging_window()
 
         ephys_active = user_proxy.prompt_ephys()
+
+        interfaces.console.start_session_input()
 
         print('\nInitializing resources...', flush=True)
 
@@ -3604,6 +3694,7 @@ def setup(interfaces=None):
 # ---------------------------
 # MAIN
 # ---------------------------
+
 def _update_easy_rate(session_data, trial_stack):
     """
     Update the adaptive easy-trial spacing from recent hit count.
@@ -3879,8 +3970,16 @@ def main(link, session_data, cursor, client=None, camera=None, interfaces=None):
     try:
         link.monitor.start()
 
+        print("Session controls ready. Press Ctrl+C here to stop")
+
         while link.ser and link.ser.is_open:
-            if cursor is not None and ABORT_EVT.is_set():
+            try:
+                stop = console_proxy.stop_requested()
+            except OSError as e:
+                interfaces.exceptions.cache(e, "console.stop_requested")
+                raise KeyboardInterrupt from e
+
+            if stop or (cursor is not None and ABORT_EVT.is_set()):
                 raise KeyboardInterrupt
 
             try:
@@ -4139,6 +4238,11 @@ if __name__ == "__main__":
         interfaces.exceptions.cache(e, '__main__')
         interfaces.console.show_exceptions()
     finally:
+        try:
+            interfaces.console.restore_session_input()
+        except OSError as e:
+            interfaces.exceptions.cache(e, "console.restore_session_input")
+
         interfaces.console.show_summary(session_data)
         run_info = (animal_id_for_log, phase_id_for_log)
 
@@ -4256,3 +4360,6 @@ if __name__ == "__main__":
             pass
 
         interfaces.console.show_exceptions()
+
+        if EXC_STACK:
+            raise SystemExit(1)

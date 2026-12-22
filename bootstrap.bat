@@ -346,13 +346,7 @@ set "PROBLEM="launcher.py" has a syntax error and could not be read"
 "%VP%" -I -c "from pathlib import Path; compile(Path('launcher.py').read_bytes(), 'launcher.py', 'exec')" || goto setupfail
 type nul >"%BCI_WORK%\python"
 
-echo.
-echo Opening the training window . . .
-echo Keep this window open until training has finished
-echo.
-
-start "Behavior-BCI - Training" /wait "%VP%" -u launcher.py
-
+"%VP%" -u launcher.py
 if not "%errorlevel%"=="0" exit /b 1
 type nul >"%BCI_WORK%\complete"
 
