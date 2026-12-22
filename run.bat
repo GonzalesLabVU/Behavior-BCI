@@ -78,11 +78,6 @@ rem ---------------------------
         exit /b 1
     )
 
-    echo.
-    echo Training program finished; you may close this window.
-    echo.
-
-    pause
     del /q "%BCI_WORK%\*" >nul 2>&1
     rd "%BCI_WORK%" 2>nul
     exit /b 0

@@ -78,11 +78,6 @@ rem ---------------------------
         exit /b 1
     )
 
-    echo.
-    echo Training program finished; you may close this window
-    echo.
-
-    pause
     del /q "%BCI_WORK%\*" >nul 2>&1
     rd "%BCI_WORK%" 2>nul
     exit /b 0
@@ -350,7 +345,14 @@ set "PYTHONPATH="
 set "PROBLEM="launcher.py" has a syntax error and could not be read"
 "%VP%" -I -c "from pathlib import Path; compile(Path('launcher.py').read_bytes(), 'launcher.py', 'exec')" || goto setupfail
 type nul >"%BCI_WORK%\python"
-"%VP%" -u launcher.py
+
+echo.
+echo Opening the training window . . .
+echo Keep this window open until training has finished
+echo.
+
+start "Behavior-BCI - Training" /wait "%VP%" -u launcher.py
+
 if not "%errorlevel%"=="0" exit /b 1
 type nul >"%BCI_WORK%\complete"
 

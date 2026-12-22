@@ -59,6 +59,18 @@ def stage(description):
     STAGE = description
     print(f"\n[{STAGE}]", flush=True)
 
+
+def pause_console():
+    """
+    Keep the training console open until the operator
+    acknowledges completion or an error
+    """
+    if os.name == "nt" and os.getenv("BCI_WORK"):
+        import msvcrt
+
+        print("Press any key to continue . . .", flush=True)
+        msvcrt.getwch()
+
 # ---------------------------
 # SUBPROCESS HELPERS
 # ---------------------------
@@ -476,4 +488,11 @@ if __name__ == "__main__":
         if os.getenv("BCI_WORK"):
             (Path(os.environ["BCI_WORK"]) / "explained").touch()
 
+        print()
+        pause_console()
         sys.exit(1)
+    else:
+        print()
+        print("Training program finished. You may close this window")
+        print()
+        pause_console()
