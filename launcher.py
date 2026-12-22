@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -447,7 +448,12 @@ def main():
 
     stage('"behavioral_master.py" - training')
 
-    code = subprocess.run([PYTHON, "-m", "behavioral_master"], cwd=ROOT).returncode
+    previous_handler = signal.signal(signal.SIGINT, lambda signum, frame: None)
+
+    try:
+        code = subprocess.run([PYTHON, "-m", "behavioral_master"], cwd=ROOT).returncode
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
 
     if code:
         raise Stopped(f'The training program stopped with exit code {code},'
